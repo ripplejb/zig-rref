@@ -44,12 +44,19 @@ pub fn init(allocator: std.mem.Allocator, row_size: usize, col_size: usize) !Mat
     const matrix_raw = raw_buff[0..matrix_bytes];
     const p_rows_raw = raw_buff[matrix_bytes..];
 
-    // Ensure alignments
-    const matrix_aligned: []align(@alignOf(f64)) u8 = @alignCast(matrix_raw);
+    // Ensure alignments. This works because @alignOf(usize) <= @alignOf(f64)
+    // Why: matrix_bytes is a multiple of @sizeOf(f64) (8 bytes).
+    // In Zig, a type's size is always a multiple of its alignment (@alignOf(f64) is 8),
+    // so matrix_bytes is guaranteed to be aligned to @alignOf(f64).
+    // Since @alignOf(usize) is 8 (on 64-bit) or 4 (on 32-bit),
+    // @alignOf(usize) <= @alignOf(f64) is the exact rule that makes p_rows_raw safe!
     const p_rows_aligned: []align(@alignOf(usize)) u8 = @alignCast(p_rows_raw);
 
     // Create slices
-    const matrix = std.mem.bytesAsSlice(f64, matrix_aligned);
+    // We did not need @alignCast on matrix_raw because it starts at index 0 of a 64-byte aligned buffer.
+    // We still need alignCast on p_rows_raw as it start after the matrix.
+    // Even though the math ensures the alignment, alignCast is needed compile time.
+    const matrix = std.mem.bytesAsSlice(f64, matrix_raw);
     const p_rows = std.mem.bytesAsSlice(usize, p_rows_aligned);
 
     for (0..row_size) |i| {
