@@ -7,21 +7,50 @@ const MatrixErrors = error{
     InvalidDimension,
 };
 
-matrix: []align(64) f64,
+matrix: []f64,
 p_rows: []usize,
 matrix_rows: usize,
 matrix_cols: usize,
+row_stride: usize, // Ensure that each row start at address multiply
+raw_buff: []align(64) u8,
 allocator: std.mem.Allocator,
 
 pub fn init(allocator: std.mem.Allocator, row_size: usize, col_size: usize) !Matrix {
     if (row_size == 0 or col_size == 0) {
         return MatrixErrors.InvalidDimension;
     }
-    const total = try std.math.mul(usize, row_size, col_size);
 
-    const matrix = try allocator.alignedAlloc(f64, .@"64", total);
-    errdefer allocator.free(matrix);
-    const p_rows = try allocator.alloc(usize, row_size);
+    // Align `cols` up to an 8-byte/element boundary:
+    // 1. `+ 7` pushes non-multiples of 8 into the next bucket (e.g., 9 + 7 = 16).
+    // 2. `& ~7` zeroes out the lowest 3 bits (...11111000) to floor to a multiple of 8.
+    // const row_strid = ((col_size + 7) & ~@as(usize, 7));
+    // Below is the readymade function for the calculation above
+    const row_strid = std.mem.alignForward(usize, col_size, 8);
+
+    // Count total number of elements for matrix with aligned columns. (actual size is possibly lower)
+    const matrix_elements = try std.math.mul(usize, row_size, row_strid);
+
+    // Calculate the size of matrix and p_rows in number of bytes
+    const matrix_bytes = try std.math.mul(usize, matrix_elements, @sizeOf(f64));
+    const p_rows_bytes = try std.math.mul(usize, row_size, @sizeOf(usize));
+
+    // Calculate the total buffer size
+    const total = try std.math.add(usize, matrix_bytes, p_rows_bytes);
+
+    // Allocate buffer
+    const raw_buff = try allocator.alignedAlloc(u8, .@"64", total);
+
+    // Create raw slices of the buffer for matrix and p_rows
+    const matrix_raw = raw_buff[0..matrix_bytes];
+    const p_rows_raw = raw_buff[matrix_bytes..];
+
+    // Ensure alignments
+    const matrix_aligned: []align(@alignOf(f64)) u8 = @alignCast(matrix_raw);
+    const p_rows_aligned: []align(@alignOf(usize)) u8 = @alignCast(p_rows_raw);
+
+    // Create slices
+    const matrix = std.mem.bytesAsSlice(f64, matrix_aligned);
+    const p_rows = std.mem.bytesAsSlice(usize, p_rows_aligned);
 
     for (0..row_size) |i| {
         p_rows[i] = i;
@@ -36,12 +65,13 @@ pub fn init(allocator: std.mem.Allocator, row_size: usize, col_size: usize) !Mat
         .p_rows = p_rows,
         .matrix_rows = row_size,
         .matrix_cols = col_size,
+        .row_stride = row_strid,
+        .raw_buff = raw_buff,
     };
 }
 
 pub fn deinit(self: *Matrix) void {
-    self.allocator.free(self.matrix);
-    self.allocator.free(self.p_rows);
+    self.allocator.free(self.raw_buff);
 }
 
 pub fn get(self: *const Matrix, row: usize, col: usize) !f64 {
@@ -61,7 +91,7 @@ fn indexOf(self: *const Matrix, row: usize, col: usize) !usize {
     if (col >= self.matrix_cols) {
         return MatrixErrors.ColIndexOutOfRange;
     }
-    return self.p_rows[row] * self.matrix_cols + col;
+    return self.p_rows[row] * self.row_stride + col;
 }
 
 // TODO: Add test
@@ -70,7 +100,7 @@ fn getRow(self: *Matrix, row: usize) ![]f64 {
         return MatrixErrors.RowIndexOutOfRange;
     }
 
-    const start = self.p_rows[row] * self.matrix_cols;
+    const start = self.p_rows[row] * self.row_stride;
 
     return self.matrix[start..][0..self.matrix_cols];
 }
@@ -102,47 +132,21 @@ fn hardSwapRows(self: *Matrix, row1: usize, row2: usize) !void {
         return;
     }
 
-    // convert f64 to an unsigned int with the exact bit width of f64
-    const IntF64 = @Int(.unsigned, @bitSizeOf(f64));
+    const offset_r1 = row1 * self.row_stride;
+    const offset_r2 = row2 * self.row_stride;
+    const r1 = self.matrix[offset_r1..][0..self.row_stride];
+    const r2 = self.matrix[offset_r2..][0..self.row_stride];
 
-    const offset_r1 = row1 * self.matrix_cols;
-    const offset_r2 = row2 * self.matrix_cols;
-    const r1 = self.matrix[offset_r1..][0..self.matrix_cols];
-    const r2 = self.matrix[offset_r2..][0..self.matrix_cols];
-
-    const vec_len = std.simd.suggestVectorLength(IntF64) orelse 1;
+    const vec_len = std.simd.suggestVectorLength(f64) orelse 1;
     var i: usize = 0;
+    // Vector of type f64.
+    const VecF64 = @Vector(vec_len, f64);
 
-    if (vec_len > 1) {
-        // Vector of type f64.
-        const vecF64 = @Vector(vec_len, f64);
-        // Vector of type unsigned integer with the same size of f64.
-        const vecIntF64 = @Vector(vec_len, IntF64);
+    while (i + vec_len <= self.row_stride) : (i += vec_len) {
+        const ptr_r1: *align(@alignOf(VecF64)) VecF64 = @ptrCast(@alignCast(r1[i..][0..vec_len]));
+        const ptr_r2: *align(@alignOf(VecF64)) VecF64 = @ptrCast(@alignCast(r2[i..][0..vec_len]));
 
-        while (i + vec_len <= self.matrix_cols) : (i += vec_len) {
-            const ptr_r1: *[vec_len]f64 = r1[i..][0..vec_len];
-            const ptr_r2: *[vec_len]f64 = r2[i..][0..vec_len];
-
-            // Load as vecF64, reinterpret bits as vecIntF64
-            var vr1: vecIntF64 = @bitCast(@as(vecF64, ptr_r1.*));
-            var vr2: vecIntF64 = @bitCast(@as(vecF64, ptr_r2.*));
-
-            std.mem.swap(vecIntF64, &vr1, &vr2);
-
-            ptr_r1.* = @as(vecF64, @bitCast(vr1));
-            ptr_r2.* = @as(vecF64, @bitCast(vr2));
-        }
-    }
-
-    // Scalar tail loop using @bitCast on single elements
-    while (i < self.matrix_cols) : (i += 1) {
-        var r1_bits: IntF64 = @bitCast(r1[i]);
-        var r2_bits: IntF64 = @bitCast(r2[i]);
-
-        std.mem.swap(IntF64, &r1_bits, &r2_bits);
-
-        r1[i] = @bitCast(r1_bits);
-        r2[i] = @bitCast(r2_bits);
+        std.mem.swap(VecF64, ptr_r1, ptr_r2);
     }
 }
 
@@ -336,7 +340,7 @@ test "test swapRows wide matrix" {
     }
 
     var initValue: f64 = 20;
-    for (0..5) |i| {
+    for (0..10) |i| {
         const valOrig = try matrix.get(2, i);
         try std.testing.expectEqual(initValue, valOrig);
         const valOrig2 = try matrix.get(3, i);
@@ -346,7 +350,7 @@ test "test swapRows wide matrix" {
     try matrix.swapRows(2, 3);
 
     initValue = 30;
-    for (0..5) |i| {
+    for (0..10) |i| {
         const valOrig = try matrix.get(2, i);
         try std.testing.expectEqual(initValue, valOrig);
         const valOrig2 = try matrix.get(3, i);
