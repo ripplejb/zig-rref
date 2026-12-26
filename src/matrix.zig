@@ -101,7 +101,6 @@ fn indexOf(self: *const Matrix, row: usize, col: usize) !usize {
     return self.p_rows[row] * self.row_stride + col;
 }
 
-// TODO: Add test
 fn getRow(self: *Matrix, row: usize) ![]f64 {
     if (row >= self.matrix_rows) {
         return MatrixErrors.RowIndexOutOfRange;
@@ -364,4 +363,18 @@ test "test swapRows wide matrix" {
         try std.testing.expectEqual(initValue - 10, valOrig2);
         initValue += 1;
     }
+}
+
+test "getRow test" {
+    const allocator = std.testing.allocator;
+    var matrix = try Matrix.init(allocator, 3, 3);
+    defer matrix.deinit();
+
+    for (0..9) |i| {
+        try matrix.set(i / matrix.matrix_cols, i / matrix.matrix_cols, @floatFromInt(i));
+    }
+    try std.testing.expectError(MatrixErrors.RowIndexOutOfRange, matrix.getRow(3));
+
+    const row = try matrix.getRow(1);
+    try std.testing.expectEqualSlices(f64, &.{ 3.0, 4.0, 5.0 }, row);
 }
