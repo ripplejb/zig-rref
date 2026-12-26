@@ -15,6 +15,7 @@ row_stride: usize, // Ensure that each row start at address multiply
 raw_buff: []align(64) u8,
 allocator: std.mem.Allocator,
 
+/// Initialize matrix by allocating enough memory to hold the matrix.
 pub fn init(allocator: std.mem.Allocator, row_size: usize, col_size: usize) !Matrix {
     if (row_size == 0 or col_size == 0) {
         return MatrixErrors.InvalidDimension;
@@ -81,16 +82,19 @@ pub fn deinit(self: *Matrix) void {
     self.allocator.free(self.raw_buff);
 }
 
+/// Get a cell value in the matrix.
 pub fn get(self: *const Matrix, row: usize, col: usize) !f64 {
     const index = try self.indexOf(row, col);
     return self.matrix[index];
 }
 
+/// Set a cell value in the matrix.
 pub fn set(self: *Matrix, row: usize, col: usize, val: f64) !void {
     const index = try self.indexOf(row, col);
     self.matrix[index] = val;
 }
 
+/// Index of a matrix cell.
 fn indexOf(self: *const Matrix, row: usize, col: usize) !usize {
     if (row >= self.matrix_rows) {
         return MatrixErrors.RowIndexOutOfRange;
@@ -101,6 +105,7 @@ fn indexOf(self: *const Matrix, row: usize, col: usize) !usize {
     return self.p_rows[row] * self.row_stride + col;
 }
 
+/// Get a row by row index based on zero.
 fn getRow(self: *Matrix, row: usize) ![]f64 {
     if (row >= self.matrix_rows) {
         return MatrixErrors.RowIndexOutOfRange;
@@ -111,6 +116,7 @@ fn getRow(self: *Matrix, row: usize) ![]f64 {
     return self.matrix[start..][0..self.matrix_cols];
 }
 
+/// swap two rows.
 pub fn swapRows(self: *Matrix, row1: usize, row2: usize) !void {
     if (row1 >= self.matrix_rows) {
         return MatrixErrors.RowIndexOutOfRange;
@@ -125,6 +131,7 @@ pub fn swapRows(self: *Matrix, row1: usize, row2: usize) !void {
     std.mem.swap(usize, &self.p_rows[row1], &self.p_rows[row2]);
 }
 
+/// scale a row.
 fn scaleRow(row: []f64, factor: f64) void {
     for (row) |*val| {
         val.* *= factor;
@@ -132,6 +139,7 @@ fn scaleRow(row: []f64, factor: f64) void {
     }
 }
 
+/// To reduce the noise, any value less than 1e-9 is considered a zero value.
 fn isNearlyZero(val: f64) bool {
     const EPSILON = 1e-9;
     if (@abs(val) < EPSILON) {
