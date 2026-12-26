@@ -128,6 +128,7 @@ pub fn swapRows(self: *Matrix, row1: usize, row2: usize) !void {
 fn scaleRow(row: []f64, factor: f64) void {
     for (row) |*val| {
         val.* *= factor;
+        if (isNearlyZero(val.*)) val.* = 0.0;
     }
 }
 
@@ -139,8 +140,8 @@ fn isNearlyZero(val: f64) bool {
     return false;
 }
 
-// Below function I kept it for the education purpose
-// Hard swap will not change the row index. That is intentional.
+/// Below function I kept it for the education purpose
+/// Hard swap will not change the row index. That is intentional.
 fn hardSwapRows(self: *Matrix, row1: usize, row2: usize) !void {
     if (row1 >= self.matrix_rows) {
         return MatrixErrors.RowIndexOutOfRange;
@@ -405,4 +406,19 @@ test "isNearlyZero test" {
     try std.testing.expect(isNearlyZero(1e-10));
     try std.testing.expect(!isNearlyZero(1e-9));
     try std.testing.expect(!isNearlyZero(1e-8));
+}
+
+test "scaleRow with isNearlyZero test" {
+    var row = [_]f64{
+        1.0e-5,
+        -5.0e-5,
+        2.0e-4,
+        0.0,
+    };
+
+    scaleRow(&row, 1.0e-5);
+
+    const expect = [_]f64{ 0.0, 0.0, 2.0e-9, 0.0 };
+
+    try std.testing.expectEqualSlices(f64, &expect, &row);
 }
