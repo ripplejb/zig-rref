@@ -125,6 +125,12 @@ pub fn swapRows(self: *Matrix, row1: usize, row2: usize) !void {
     std.mem.swap(usize, &self.p_rows[row1], &self.p_rows[row2]);
 }
 
+fn scaleRow(row: []f64, factor: f64) void {
+    for (row) |*val| {
+        val.* *= factor;
+    }
+}
+
 // Below function I kept it for the education purpose
 // Hard swap will not change the row index. That is intentional.
 fn hardSwapRows(self: *Matrix, row1: usize, row2: usize) !void {
@@ -371,10 +377,17 @@ test "getRow test" {
     defer matrix.deinit();
 
     for (0..9) |i| {
-        try matrix.set(i / matrix.matrix_cols, i / matrix.matrix_cols, @floatFromInt(i));
+        try matrix.set(i / matrix.matrix_cols, i % matrix.matrix_cols, @floatFromInt(i));
     }
     try std.testing.expectError(MatrixErrors.RowIndexOutOfRange, matrix.getRow(3));
 
     const row = try matrix.getRow(1);
     try std.testing.expectEqualSlices(f64, &.{ 3.0, 4.0, 5.0 }, row);
+}
+
+test "scaleRow test" {
+    var row = [_]f64{ 3.0, 4.0, 5.0 };
+    scaleRow(&row, 2.0);
+
+    try std.testing.expectEqualSlices(f64, &.{ 6.0, 8.0, 10.0 }, &row);
 }
